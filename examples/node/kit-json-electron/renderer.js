@@ -1454,6 +1454,7 @@ async function handleResponse(data) {
       awaitingConfirmation = false;
       pendingTransactionRequest = null;
       pendingConfirmationContext = null;
+      closeProceedTransactionDialog();
       closeProductConfirmationDialog();
       document.getElementById('confirmAmountInput').value = '';
       pendingApprovedTrxResponse = null;
@@ -1475,6 +1476,7 @@ async function handleResponse(data) {
     document.getElementById('confirmAmountInput').value = '';
     pendingApprovedTrxResponse = null;
     pendingConfirmationRequest = null;
+    closeProceedTransactionDialog();
   }
   
   if (message.ReceiptResponse) {
