@@ -19,6 +19,18 @@ let pendingConfirmationRequest = null;
 let pendingTransactionRequest = null;
 let pendingConfirmationContext = null;
 let pendingProceedTransactionRequest = null;
+let pendingOnlineAdvice = null;
+
+const AUTHORIZATION_PURCHASE = 128;
+// Pseudo transaction function: Online Advice is sent as a TransactionConfirmationRequest
+const ONLINE_ADVICE = 'online-advice';
+const AUTH_PURCHASES_KEY = 'kit-json-tester-auth-purchases';
+const MAX_AUTH_PURCHASES = 10;
+let authPurchases = [];
+try {
+  const stored = JSON.parse(localStorage.getItem(AUTH_PURCHASES_KEY) || '[]');
+  if (Array.isArray(stored)) authPurchases = stored.filter(e => e && Number.isInteger(e.TrxSeqCnt));
+} catch (e) { /* ignore corrupt storage */ }
 
 // TrmStatus bit definitions
 const TRM_STATUS_BITS = [
@@ -115,6 +127,7 @@ function bindAmountFormatter(inputId) {
 bindAmountFormatter('amountInput');
 bindAmountFormatter('cashbackInput');
 bindAmountFormatter('confirmAmountInput');
+bindAmountFormatter('adviceTrxAmtInput');
 
 // Status display elements
 const trmIdDisplay = document.getElementById('trmId');
@@ -145,7 +158,7 @@ const TRX_INPUTS = {
   8:        { amount: true, ref: true },                              // Reservation Adjustment
   33554432: { ref: true },                                           // Cancel Reservation
   16384:    { amount: true, ref: true },                              // Purchase Reservation
-  128:      { amount: true, noAutoConfirm: true },                   // Authorization Purchase
+  128:      { amount: true },                                        // Authorization Purchase (no confirmation, see Online Advice)
   1:        { amount: true, cashback: true },                        // Purchase with Cashback
   64:       { amount: true },                                        // Purchase Mail Ordered
   256:      { amount: true },                                        // Purchase Phone Ordered
@@ -161,15 +174,101 @@ const TRX_INPUTS = {
 const TRX_FUNCTIONS_WITHOUT_ORDER_ID = new Set([32, 33554432]);
 
 function onTrxFunctionChange() {
-  const fn = parseInt(document.getElementById('trxFunctionSelect').value);
-  const meta = TRX_INPUTS[fn] || {};
+  const value = document.getElementById('trxFunctionSelect').value;
+  const isAdvice = value === ONLINE_ADVICE;
+  const fn = parseInt(value);
+  const meta = isAdvice ? {} : (TRX_INPUTS[fn] || {});
   document.getElementById('trxCurrGroup').style.display = (meta.amount || meta.cashback) ? '' : 'none';
   document.getElementById('trxAmountGroup').style.display = meta.amount ? '' : 'none';
   document.getElementById('trxCashbackGroup').style.display = meta.cashback ? '' : 'none';
   document.getElementById('trxAuthCodeGroup').style.display = meta.authCode ? '' : 'none';
-  document.getElementById('trxOrderIdGroup').style.display = TRX_FUNCTIONS_WITHOUT_ORDER_ID.has(fn) ? 'none' : '';
+  document.getElementById('trxOrderIdGroup').style.display = (isAdvice || TRX_FUNCTIONS_WITHOUT_ORDER_ID.has(fn)) ? 'none' : '';
   document.getElementById('trxRefGroup').style.display = meta.ref ? '' : 'none';
   document.getElementById('trxAcqGroup').style.display = meta.ref ? '' : 'none';
+  document.getElementById('onlineAdviceGroup').style.display = isAdvice ? 'flex' : 'none';
+  if (isAdvice) {
+    updateAdviceRecentOptions();
+    onAdviceRecentChange();
+  }
+}
+
+function saveAuthPurchases() {
+  localStorage.setItem(AUTH_PURCHASES_KEY, JSON.stringify(authPurchases));
+}
+
+function rememberAuthPurchase(resp) {
+  if (!Number.isInteger(resp.TrxSeqCnt)) return;
+  authPurchases = authPurchases.filter(e => e.TrxSeqCnt !== resp.TrxSeqCnt);
+  authPurchases.unshift({
+    TrxSeqCnt: resp.TrxSeqCnt,
+    AmtAuth: resp.AmtAuth,
+    TrxCurrC: resp.TrxCurrC,
+    Brand: resp.Brand,
+    Time: new Date().toLocaleTimeString()
+  });
+  authPurchases = authPurchases.slice(0, MAX_AUTH_PURCHASES);
+  saveAuthPurchases();
+  updateAdviceRecentOptions();
+}
+
+function forgetAuthPurchase(trxSeqCnt) {
+  const before = authPurchases.length;
+  authPurchases = authPurchases.filter(e => e.TrxSeqCnt !== trxSeqCnt);
+  if (authPurchases.length !== before) {
+    saveAuthPurchases();
+    updateAdviceRecentOptions();
+  }
+}
+
+function updateAdviceRecentOptions() {
+  const select = document.getElementById('adviceRecentSelect');
+  const previous = select.value;
+  select.innerHTML = '';
+  const manual = document.createElement('option');
+  manual.value = '';
+  manual.textContent = authPurchases.length
+    ? 'Manual entry (override TrxSeqCnt)'
+    : 'No recent Authorization Purchases - manual entry';
+  select.appendChild(manual);
+  for (const e of authPurchases) {
+    const option = document.createElement('option');
+    option.value = String(e.TrxSeqCnt);
+    const amount = e.AmtAuth !== undefined ? formatAmount(e.AmtAuth, e.TrxCurrC) : '-';
+    option.textContent = `#${e.TrxSeqCnt} | ${amount}${e.Brand ? ' | ' + e.Brand : ''} | ${e.Time || ''}`;
+    select.appendChild(option);
+  }
+  const stillPresent = Array.from(select.options).some(o => o.value === previous);
+  select.value = stillPresent ? previous : (authPurchases.length ? String(authPurchases[0].TrxSeqCnt) : '');
+}
+
+function onAdviceRecentChange() {
+  const value = document.getElementById('adviceRecentSelect').value;
+  if (!value) return;
+  const entry = authPurchases.find(e => String(e.TrxSeqCnt) === value);
+  if (!entry) return;
+  document.getElementById('adviceTrxSeqCntInput').value = entry.TrxSeqCnt;
+  // AmtAuth is only a default; the final TrxAmt is usually adjusted before sending.
+  document.getElementById('adviceTrxAmtInput').value =
+    entry.AmtAuth !== undefined ? (entry.AmtAuth / 100).toFixed(2) : '';
+}
+
+async function sendOnlineAdvice() {
+  const amtText = document.getElementById('adviceTrxAmtInput').value.trim();
+  const trxAmt = Math.round(parseFloat(amtText) * 100);
+  if (!amtText || !Number.isFinite(trxAmt) || trxAmt < 0) {
+    addMessage('error', 'error', { Error: 'Online Advice: invalid Transaction Amount (TrxAmt)' });
+    return;
+  }
+  const seqText = document.getElementById('adviceTrxSeqCntInput').value.trim();
+  const trxSeqCnt = Number(seqText);
+  if (!seqText || !Number.isInteger(trxSeqCnt) || trxSeqCnt < 0) {
+    addMessage('error', 'error', { Error: 'Online Advice: invalid Transaction Sequence Counter (TrxSeqCnt)' });
+    return;
+  }
+  pendingOnlineAdvice = { TrxAmt: trxAmt, TrxSeqCnt: trxSeqCnt };
+  pendingConfirmationRequest = { confirm: true, trxAmt };
+  updateUI();
+  await sendMessage({ TransactionConfirmationRequest: { Confirm: 1, TrxAmt: trxAmt, TrxSeqCnt: trxSeqCnt } });
 }
 // Initialize visibility
 onTrxFunctionChange();
@@ -197,7 +296,7 @@ function updateUI() {
   }
   
   // Transaction / Abort toggle button
-  allButtons.trx.disabled = !connected || !activated;
+  allButtons.trx.disabled = !connected || !activated || !!pendingOnlineAdvice;
   if (pendingTransaction) {
     allButtons.trx.innerHTML = '<span class="icon">\u2298</span> Abort';
     allButtons.trx.className = '';
@@ -207,7 +306,7 @@ function updateUI() {
     allButtons.trx.className = 'success';
     allButtons.trx.onclick = sendTransaction;
   }
-  document.getElementById('trxFunctionSelect').disabled = !connected || !activated || pendingTransaction;
+  document.getElementById('trxFunctionSelect').disabled = !connected || !activated || pendingTransaction || !!pendingOnlineAdvice;
 
   allButtons.status.disabled = !connected;
   allButtons.balance.disabled = !connected;
@@ -1042,6 +1141,10 @@ function submitProductConfirmation(confirm) {
 }
 
 async function sendTransaction() {
+  if (document.getElementById('trxFunctionSelect').value === ONLINE_ADVICE) {
+    await sendOnlineAdvice();
+    return;
+  }
   const fn = parseInt(document.getElementById('trxFunctionSelect').value);
   const meta = TRX_INPUTS[fn] || {};
   const req = { TrxFunction: fn };
@@ -1355,7 +1458,10 @@ async function handleResponse(data) {
   }
 
   const trxResp = message.TransactionResponse;
-  const deferApprovedTrxResponse = !!(trxResp && trxResp.TrxResult === 0);
+  const isAuthPurchaseResp = !!(trxResp && (
+    (pendingTransactionRequest && pendingTransactionRequest.TrxFunction === AUTHORIZATION_PURCHASE) ||
+    trxResp.TrxFunction === AUTHORIZATION_PURCHASE));
+  const deferApprovedTrxResponse = !!(trxResp && trxResp.TrxResult === 0 && !isAuthPurchaseResp);
   if (deferApprovedTrxResponse) {
     pendingApprovedTrxResponse = {
       message: JSON.parse(JSON.stringify(message)),
@@ -1418,7 +1524,22 @@ async function handleResponse(data) {
   
   if (message.TransactionResponse) {
     const resp = message.TransactionResponse;
-    if (resp.TrxResult === 0) {
+    if (isAuthPurchaseResp) {
+      // Authorization Purchase is not confirmed here; it is completed later via Online Advice.
+      showTransactionResult(resp);
+      if (resp.TrxResult === 0) {
+        lastTrxSeqCnt = resp.TrxSeqCnt;
+        rememberAuthPurchase(resp);
+      }
+      pendingTransaction = false;
+      awaitingConfirmation = false;
+      pendingTransactionRequest = null;
+      pendingConfirmationContext = null;
+      closeProceedTransactionDialog();
+      closeProductConfirmationDialog();
+      document.getElementById('confirmAmountInput').value = '';
+      pendingApprovedTrxResponse = null;
+    } else if (resp.TrxResult === 0) {
       // Approved - needs confirmation
       lastTrxSeqCnt = resp.TrxSeqCnt;
       pendingTransaction = true;
@@ -1462,6 +1583,18 @@ async function handleResponse(data) {
   }
   
   if (message.TransactionConfirmationResponse) {
+    if (pendingOnlineAdvice) {
+      const advice = pendingOnlineAdvice;
+      const entry = authPurchases.find(e => e.TrxSeqCnt === advice.TrxSeqCnt);
+      showTransactionResult({
+        TrxResult: 0,
+        TrxAmt: advice.TrxAmt,
+        TrxCurrC: entry ? entry.TrxCurrC : undefined,
+        TrxSeqCnt: advice.TrxSeqCnt
+      });
+      forgetAuthPurchase(advice.TrxSeqCnt);
+      pendingOnlineAdvice = null;
+    }
     pendingTransaction = false;
     awaitingConfirmation = false;
     document.getElementById('confirmAmountInput').value = '';
@@ -1510,6 +1643,10 @@ async function handleResponse(data) {
   if (message.ErrorNotification) {
     const err = message.ErrorNotification;
     addMessage('error', 'error', { Error: `${err.ErrorSource}: ${err.ErrorDescription}` });
+    if (pendingOnlineAdvice) {
+      pendingOnlineAdvice = null;
+      pendingConfirmationRequest = null;
+    }
   }
   
   updateUI();
@@ -1538,6 +1675,7 @@ function handleDisconnected() {
   }
   terminalId = null;
   pendingTransaction = false;
+  pendingOnlineAdvice = null;
   pendingApprovedTrxResponse = null;
   pendingConfirmationRequest = null;
   pendingTransactionRequest = null;

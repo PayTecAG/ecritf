@@ -54,6 +54,14 @@ Executables will be in the `dist/` folder.
 6. After approval, click **Confirm** or **Rollback**
 7. Click **Deactivate** to close the shift
 
+### Authorization Purchase / Online Advice
+
+An approved **Authorization Purchase** is not confirmed immediately; the ECR returns to idle after the
+`TransactionResponse`. To complete it later, select **Online Advice**, pick one of the recent successful
+Authorization Purchases (or enter the `TrxSeqCnt` manually, e.g. after an ECR restart), set the final
+amount and click **Transaction**. This sends a `TransactionConfirmationRequest` with `Confirm`, `TrxAmt`
+and `TrxSeqCnt`.
+
 ## Keyboard Shortcuts
 
 - `Ctrl+Enter` - Start purchase transaction

@@ -583,6 +583,7 @@
             </optgroup>
             <optgroup label="Special">
               <option value="128">Authorization Purchase</option>
+              <option value="online-advice">Online Advice</option>
               <option value="1">Purchase with Cashback</option>
               <option value="64">Purchase Mail Ordered</option>
               <option value="256">Purchase Phone Ordered</option>
@@ -625,6 +626,15 @@
             <span id="trxAcqGroup" class="floating-field control-field" data-label="Acquirer ID" style="display:none">
               <input type="number" id="acqIdInput" placeholder=" " aria-label="Acquirer ID" style="width:100%;padding:6px;background:#0f3460;border:1px solid #1a1a2e;color:#fff;border-radius:4px;font-size:12px">
             </span>
+            <div id="onlineAdviceGroup" style="display:none;flex-direction:column;gap:6px">
+              <select id="adviceRecentSelect" onchange="onAdviceRecentChange()" aria-label="Recent Authorization Purchases"></select>
+              <span class="floating-field control-field" data-label="Trx Seq Counter (TrxSeqCnt)">
+                <input type="number" id="adviceTrxSeqCntInput" min="0" step="1" placeholder=" " aria-label="Transaction Sequence Counter (TrxSeqCnt)">
+              </span>
+              <span class="floating-field control-field" data-label="Transaction Amount (TrxAmt)">
+                <input type="number" id="adviceTrxAmtInput" class="amount-input" step="1.00" min="0" placeholder=" " aria-label="Transaction Amount (TrxAmt)">
+              </span>
+            </div>
           </div>
           <details id="petrolPOSDataSection" style="margin-top:8px;border:1px solid #0f3460;border-radius:4px;padding:8px;background:rgba(15,52,96,0.22)">
             <summary style="cursor:pointer;font-size:11px;color:#a8b2c1;text-transform:uppercase;letter-spacing:0.5px">Petrol POS Data</summary>
